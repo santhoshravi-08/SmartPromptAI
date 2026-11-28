@@ -21,8 +21,11 @@ class PromptHistory:
         self._connection = sqlite3.connect(db_path)
         self._connection.row_factory = sqlite3.Row
 
-        self._create_table()
+        # SQLite ignores foreign keys unless this is switched on
+        # for each connection. Needed for ON DELETE CASCADE.
+        self._connection.execute("PRAGMA foreign_keys = ON")
 
+        self._create_table()
     def _create_table(self):
 
         with self._connection:
@@ -40,6 +43,17 @@ class PromptHistory:
                 """
             )
 
+            self._connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS feedback (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    history_id INTEGER NOT NULL UNIQUE
+                        REFERENCES prompt_history(id) ON DELETE CASCADE,
+                    rating INTEGER NOT NULL CHECK (rating IN (0, 1)),
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
     def save_result(self, result):
         """Store one result dictionary from improve_prompt.
         Returns the new row id."""
@@ -104,6 +118,69 @@ class PromptHistory:
             )
 
         return cursor.rowcount > 0
+
+    def save_feedback(self, history_id, rating):
+        """Save 1 (helpful) or 0 (not helpful) for one history entry.
+        A new rating replaces the earlier one."""
+
+        if not isinstance(history_id, int) or isinstance(history_id, bool):
+            raise TypeError("History id must be an integer.")
+
+        if not isinstance(rating, int) or isinstance(rating, bool):
+            raise TypeError("Rating must be an integer.")
+
+        if rating not in (0, 1):
+            raise ValueError("Rating must be 0 or 1.")
+
+        exists = self._connection.execute(
+            "SELECT 1 FROM prompt_history WHERE id = ?",
+            (history_id,),
+        ).fetchone()
+
+        if exists is None:
+            raise ValueError("No history entry with that id.")
+
+        with self._connection:
+            self._connection.execute(
+                """
+                INSERT INTO feedback (history_id, rating, created_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(history_id) DO UPDATE SET
+                    rating = excluded.rating,
+                    created_at = excluded.created_at
+                """,
+                (
+                    history_id,
+                    rating,
+                    datetime.now(timezone.utc).isoformat(),
+                ),
+            )
+
+    def get_feedback(self, history_id):
+        """Return 1, 0, or None if the entry has no feedback yet."""
+
+        if not isinstance(history_id, int) or isinstance(history_id, bool):
+            raise TypeError("History id must be an integer.")
+
+        row = self._connection.execute(
+            "SELECT rating FROM feedback WHERE history_id = ?",
+            (history_id,),
+        ).fetchone()
+
+        return None if row is None else row["rating"]
+
+    def entry_exists(self, entry_id):
+        """Return True if a history entry with this id is saved."""
+
+        if not isinstance(entry_id, int) or isinstance(entry_id, bool):
+            raise TypeError("Entry id must be an integer.")
+
+        row = self._connection.execute(
+            "SELECT 1 FROM prompt_history WHERE id = ?",
+            (entry_id,),
+        ).fetchone()
+
+        return row is not None
 
     def close(self):
         self._connection.close()

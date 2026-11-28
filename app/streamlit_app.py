@@ -40,11 +40,12 @@ if st.button("Improve prompt", type="primary"):
 
         history = open_history()
         try:
-            history.save_result(new_result)
+            entry_id = history.save_result(new_result)
         finally:
             history.close()
 
         st.session_state["result"] = new_result
+        st.session_state["entry_id"] = entry_id
 
 result = st.session_state.get("result")
 
@@ -65,6 +66,44 @@ if result:
     st.subheader("Improved prompt")
     st.code(result["optimization"]["optimized_prompt"], language=None)
 
+    entry_id = st.session_state.get("entry_id")
+
+    # Show the rating buttons only while the entry is still saved.
+    if entry_id is not None:
+        history = open_history()
+        try:
+            entry_still_saved = history.entry_exists(entry_id)
+        finally:
+            history.close()
+
+        if not entry_still_saved:
+            entry_id = None
+
+    if entry_id is not None:
+        st.write("Was this helpful?")
+        col_up, col_down, _ = st.columns([1, 1, 6])
+
+        rating = None
+
+        if col_up.button("👍", key="rate_up"):
+            rating = 1
+
+        if col_down.button("👎", key="rate_down"):
+            rating = 0
+
+        history = open_history()
+        try:
+            if rating is not None:
+                history.save_feedback(entry_id, rating)
+
+            saved_rating = history.get_feedback(entry_id)
+        finally:
+            history.close()
+
+        if saved_rating == 1:
+            st.caption("You rated this helpful.")
+        elif saved_rating == 0:
+            st.caption("You rated this not helpful.")
     if result["suggestions"]:
         st.subheader("Still worth adding")
         for item in result["suggestions"]:
@@ -99,6 +138,10 @@ try:
 
         if st.sidebar.button("Delete", key=f"delete_{entry['id']}"):
             history.delete_entry(entry["id"])
+
+            # Hide the rating buttons if their entry was just deleted.
+            if st.session_state.get("entry_id") == entry["id"]:
+                st.session_state["entry_id"] = None
             st.rerun()
 finally:
     history.close()
