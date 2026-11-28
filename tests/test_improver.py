@@ -29,7 +29,13 @@ class TestImprovePrompt(unittest.TestCase):
         result = improve_prompt(STUDENT)
         self.assertEqual(
             set(result),
-            {"category", "optimization", "suggestions", "recommended_templates"},
+            {
+                "category",
+                "optimization",
+                "suggestions",
+                "recommended_templates",
+                "evaluation",
+            },
         )
 
     def test_student_prompt(self):
