@@ -104,6 +104,19 @@ if result:
             st.caption("You rated this helpful.")
         elif saved_rating == 0:
             st.caption("You rated this not helpful.")
+
+        history = open_history()
+        try:
+            if history.is_saved(entry_id):
+                if st.button("Saved - click to remove", key="toggle_save"):
+                    history.unsave_prompt(entry_id)
+                    st.rerun()
+            elif st.button("Save this prompt", key="toggle_save"):
+                history.save_prompt(entry_id)
+                st.rerun()
+        finally:
+            history.close()
+
     if result["suggestions"]:
         st.subheader("Still worth adding")
         for item in result["suggestions"]:
@@ -114,6 +127,35 @@ if result:
         st.write(f"**{item['category']}**")
         st.code(item["template"], language=None)
 
+# Saved panel (prompts the user chose to keep)
+st.sidebar.header("Saved")
+
+history = open_history()
+try:
+    saved_entries = history.get_saved(10)
+
+    if not saved_entries:
+        st.sidebar.caption("Nothing saved yet.")
+
+    for saved in saved_entries:
+        label = saved["original_prompt"]
+
+        if len(label) > 40:
+            label = label[:37] + "..."
+
+        with st.sidebar.expander(label):
+            st.code(saved["optimized_prompt"], language=None)
+            st.caption(
+                f"{saved['category']} - "
+                f"{saved['score_before']} to {saved['score_after']}"
+            )
+
+            if st.button("Unsave", key=f"unsave_{saved['id']}"):
+                history.unsave_prompt(saved["id"])
+                st.rerun()
+finally:
+    history.close()
+
 # History panel (after saving, so a new entry shows immediately)
 st.sidebar.header("History")
 
@@ -122,7 +164,7 @@ try:
     entries = history.get_recent(10)
 
     if not entries:
-        st.sidebar.caption("No saved prompts yet.")
+                st.sidebar.caption("No history yet.")
 
     for entry in entries:
         preview = entry["original_prompt"]
