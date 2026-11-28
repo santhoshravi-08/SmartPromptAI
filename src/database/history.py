@@ -26,6 +26,7 @@ class PromptHistory:
         self._connection.execute("PRAGMA foreign_keys = ON")
 
         self._create_table()
+
     def _create_table(self):
 
         with self._connection:
@@ -54,6 +55,18 @@ class PromptHistory:
                 )
                 """
             )
+
+            self._connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS saved_prompts (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    history_id INTEGER NOT NULL UNIQUE
+                        REFERENCES prompt_history(id) ON DELETE CASCADE,
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+
     def save_result(self, result):
         """Store one result dictionary from improve_prompt.
         Returns the new row id."""
@@ -181,6 +194,76 @@ class PromptHistory:
         ).fetchone()
 
         return row is not None
+
+    def save_prompt(self, history_id):
+        """Mark a history entry as saved. Saving twice does nothing."""
+
+        if not isinstance(history_id, int) or isinstance(history_id, bool):
+            raise TypeError("History id must be an integer.")
+
+        if not self.entry_exists(history_id):
+            raise ValueError("No history entry with that id.")
+
+        with self._connection:
+            self._connection.execute(
+                """
+                INSERT INTO saved_prompts (history_id, created_at)
+                VALUES (?, ?)
+                ON CONFLICT(history_id) DO NOTHING
+                """,
+                (history_id, datetime.now(timezone.utc).isoformat()),
+            )
+
+    def unsave_prompt(self, history_id):
+        """Remove the saved mark. Returns True if a mark was removed.
+        The history entry itself is kept."""
+
+        if not isinstance(history_id, int) or isinstance(history_id, bool):
+            raise TypeError("History id must be an integer.")
+
+        with self._connection:
+            cursor = self._connection.execute(
+                "DELETE FROM saved_prompts WHERE history_id = ?",
+                (history_id,),
+            )
+
+        return cursor.rowcount > 0
+
+    def is_saved(self, history_id):
+        """Return True if the entry is marked as saved."""
+
+        if not isinstance(history_id, int) or isinstance(history_id, bool):
+            raise TypeError("History id must be an integer.")
+
+        row = self._connection.execute(
+            "SELECT 1 FROM saved_prompts WHERE history_id = ?",
+            (history_id,),
+        ).fetchone()
+
+        return row is not None
+
+    def get_saved(self, limit=20):
+        """Return saved entries, most recently saved first.
+        Each dictionary has the history fields plus saved_at."""
+
+        if not isinstance(limit, int) or isinstance(limit, bool):
+            raise TypeError("Limit must be an integer.")
+
+        if limit < 1:
+            raise ValueError("Limit must be at least 1.")
+
+        rows = self._connection.execute(
+            """
+            SELECT h.*, s.created_at AS saved_at
+            FROM saved_prompts AS s
+            JOIN prompt_history AS h ON h.id = s.history_id
+            ORDER BY s.id DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+
+        return [dict(row) for row in rows]
 
     def close(self):
         self._connection.close()
