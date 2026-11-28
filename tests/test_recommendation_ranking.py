@@ -13,35 +13,42 @@ def templates_of(result):
     return [item["template"] for item in result]
 
 
+def first_template_moved_to_end(category):
+    """Expected order when only the first template is demoted."""
+    templates = PROMPT_TEMPLATES[category]
+    return templates[1:] + templates[:1]
+
+
 class TestRedundancyRanking(unittest.TestCase):
 
     def test_prompt_without_role_or_audience_keeps_original_order(self):
-        result = recommend_for_prompt("Explain recursion")
+        result = recommend_for_prompt("Explain recursion", limit=10)
         self.assertEqual(templates_of(result), PROMPT_TEMPLATES[EDU])
 
     def test_prompt_with_role_demotes_role_template(self):
-        # EDU[0] starts with "Act as..." so it moves behind EDU[1]
-        result = recommend_for_prompt("Act as an expert teacher. Explain recursion")
+        # EDU[0] starts with "Act as...", so it moves to the end
+        result = recommend_for_prompt(
+            "Act as an expert teacher. Explain recursion", limit=10
+        )
         self.assertEqual(
-            templates_of(result),
-            [PROMPT_TEMPLATES[EDU][1], PROMPT_TEMPLATES[EDU][0]],
+            templates_of(result), first_template_moved_to_end(EDU)
         )
 
     def test_prompt_with_audience_demotes_audience_template(self):
-        # EDU[0] contains "for beginners", so it moves behind EDU[1]
-        result = recommend_for_prompt("Explain recursion for beginners")
+        # EDU[0] contains "for beginners", so it moves to the end
+        result = recommend_for_prompt(
+            "Explain recursion for beginners", limit=10
+        )
         self.assertEqual(
-            templates_of(result),
-            [PROMPT_TEMPLATES[EDU][1], PROMPT_TEMPLATES[EDU][0]],
+            templates_of(result), first_template_moved_to_end(EDU)
         )
 
     def test_prompt_with_role_and_audience_demotes_template(self):
         result = recommend_for_prompt(
-            "Act as a tutor. Explain recursion for beginners"
+            "Act as a tutor. Explain recursion for beginners", limit=10
         )
         self.assertEqual(
-            templates_of(result),
-            [PROMPT_TEMPLATES[EDU][1], PROMPT_TEMPLATES[EDU][0]],
+            templates_of(result), first_template_moved_to_end(EDU)
         )
 
     def test_limit_one_returns_best_template(self):
@@ -55,17 +62,18 @@ class TestRedundancyRanking(unittest.TestCase):
 
     def test_programming_prompt_with_role_demotes_role_template(self):
         result = recommend_for_prompt(
-            "Act as a Python teacher. Debug my function"
+            "Act as a Python teacher. Debug my function", limit=10
         )
         self.assertEqual(
-            templates_of(result),
-            [PROMPT_TEMPLATES[PROG][1], PROMPT_TEMPLATES[PROG][0]],
+            templates_of(result), first_template_moved_to_end(PROG)
         )
 
     def test_demotion_works_across_two_categories(self):
         # Matches Programming and Business (tie, definition order).
-        # Candidates: PROG[0], BUS[0], PROG[1], BUS[1].
-        # PROG[0] and BUS[0] both start with "Act as...", so they drop.
+        # Candidates alternate: PROG[0], BUS[0], PROG[1], BUS[1], ...
+        # PROG[0] and BUS[0] start with "Act as...", so they drop
+        # to the end. The first three results are then
+        # PROG[1], BUS[1], PROG[2].
         result = recommend_for_prompt(
             "Act as a developer. Write Python code to analyze sales data"
         )
@@ -74,7 +82,7 @@ class TestRedundancyRanking(unittest.TestCase):
             [
                 {"category": PROG, "template": PROMPT_TEMPLATES[PROG][1]},
                 {"category": BUSINESS, "template": PROMPT_TEMPLATES[BUSINESS][1]},
-                {"category": PROG, "template": PROMPT_TEMPLATES[PROG][0]},
+                {"category": PROG, "template": PROMPT_TEMPLATES[PROG][2]},
             ],
         )
 

@@ -43,14 +43,17 @@ class TestRecommendForPrompt(unittest.TestCase):
         result = recommend_for_prompt("Debug my Python function", limit=3)
         self.assertEqual(
             [item["template"] for item in result],
-            PROMPT_TEMPLATES[PROG],
+            PROMPT_TEMPLATES[PROG][:3],
         )
 
     def test_large_limit_returns_only_available_templates(self):
         result = recommend_for_prompt(
             "Write Python code to analyze sales data", limit=10
         )
-        self.assertEqual(len(result), 4)
+        self.assertEqual(
+            len(result),
+            len(PROMPT_TEMPLATES[PROG]) + len(PROMPT_TEMPLATES[BUSINESS]),
+        )
 
     def test_no_match_falls_back_to_general(self):
         result = recommend_for_prompt("Hello there")

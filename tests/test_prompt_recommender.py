@@ -30,14 +30,14 @@ class TestRecommendPrompts(unittest.TestCase):
     def test_limit_one_returns_one(self):
         result = recommend_prompts("Research", limit=1)
         self.assertEqual(len(result), 1)
-
+        
     def test_limit_larger_than_available_returns_all(self):
         result = recommend_prompts("Research", limit=10)
-        self.assertEqual(len(result), 2)
+        self.assertEqual(len(result), len(PROMPT_TEMPLATES["Research"]))
 
     def test_returns_correct_category_templates(self):
         result = recommend_prompts("Career Development")
-        self.assertEqual(result, PROMPT_TEMPLATES["Career Development"])
+        self.assertEqual(result, PROMPT_TEMPLATES["Career Development"][:2])
 
     def test_unknown_category_falls_back_to_general(self):
         result = recommend_prompts("Cooking")
