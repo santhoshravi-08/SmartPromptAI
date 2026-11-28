@@ -13,6 +13,10 @@ WEIGHTS = {
 # A criterion scoring below this is reported as a weakness.
 WEAKNESS_LIMIT = 60
 
+# Without a recognizable task, the overall score can't exceed this,
+# however polished the role, format or length look.
+NO_TASK_SCORE_CAP = 40
+
 CLARITY_SUGGESTION = (
     "Write a clear, complete sentence: not a single word, "
     "and not a very long ramble."
@@ -120,6 +124,11 @@ def evaluate_prompt(prompt):
 
     total = sum(criteria[name] * WEIGHTS[name] for name in WEIGHTS)
 
+    overall_score = round(total / 100)
+
+    if criteria["task_specificity"] == 0:
+        overall_score = min(overall_score, NO_TASK_SCORE_CAP)
+
     weaknesses = [
         {
             "criterion": name,
@@ -131,7 +140,7 @@ def evaluate_prompt(prompt):
     ]
 
     return {
-        "overall_score": round(total / 100),
+                "overall_score": overall_score,
         "criteria": criteria,
         "weaknesses": weaknesses,
     }
