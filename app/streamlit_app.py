@@ -6,6 +6,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # Let "from src..." work when Streamlit runs this file directly.
 sys.path.insert(0, str(PROJECT_ROOT))
 
+import sqlite3
+
 import streamlit as st
 
 from src.database.history import PromptHistory
@@ -15,8 +17,17 @@ DB_PATH = PROJECT_ROOT / "data" / "processed" / "smart_prompt.db"
 
 
 def open_history():
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    return PromptHistory(str(DB_PATH))
+    try:
+        DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+        return PromptHistory(str(DB_PATH))
+    except (sqlite3.Error, OSError):
+        st.error(
+            "The history database could not be opened. "
+            "Your data has not been changed. Close other programs "
+            f"using it, or move or repair the file at {DB_PATH}, "
+            "then reload the page."
+        )
+        st.stop()
 
 
 st.set_page_config(page_title="SMART PROMPT AI", page_icon="✨")
@@ -36,7 +47,11 @@ if st.button("Improve prompt", type="primary"):
     if not prompt.strip():
         st.warning("Please type a prompt first.")
     else:
-        new_result = improve_prompt(prompt)
+        try:
+            new_result = improve_prompt(prompt)
+        except ValueError as error:
+            st.error(str(error))
+            st.stop()
 
         history = open_history()
         try:
