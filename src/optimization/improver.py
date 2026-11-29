@@ -1,4 +1,5 @@
 from ..evaluation.prompt_evaluator import evaluate_prompt
+from ..preprocessing.prompt_validator import validate_prompt
 from ..recommendation.category_classifier import classify_prompt
 from ..recommendation.prompt_recommender import recommend_for_prompt
 from .optimizer import optimize_prompt
@@ -18,6 +19,8 @@ def improve_prompt(prompt):
     """
 
     # optimize_prompt validates the prompt (TypeError / ValueError)
+    validate_prompt(prompt)
+    
     optimization = optimize_prompt(prompt)
     optimized_prompt = optimization["optimized_prompt"]
 
