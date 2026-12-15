@@ -7,23 +7,34 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 import sqlite3
-import uuid
 
 import streamlit as st
 
 from src.database.history import PromptHistory
+from src.database.session import is_valid_session_id, new_session_id
 from src.optimization.improver import improve_prompt
 
 DB_PATH = PROJECT_ROOT / "data" / "processed" / "smart_prompt.db"
 
 
 def get_session_id():
-    # One random id per browser session. It separates visitors; it is
-    # not a login.
+    # The id lives in the page URL (?sid=...), so a reload or a
+    # bookmark brings the same history back. It separates visitors;
+    # it is not a login. Only well-formed ids are accepted from the URL.
     if "session_id" not in st.session_state:
-        st.session_state["session_id"] = uuid.uuid4().hex
+        from_url = st.query_params.get("sid")
 
-    return st.session_state["session_id"]
+        if is_valid_session_id(from_url):
+            st.session_state["session_id"] = from_url
+        else:
+            st.session_state["session_id"] = new_session_id()
+
+    session_id = st.session_state["session_id"]
+
+    if st.query_params.get("sid") != session_id:
+        st.query_params["sid"] = session_id
+
+    return session_id
 
 
 def open_history():
@@ -44,6 +55,10 @@ st.set_page_config(page_title="SMART PROMPT AI", page_icon="✨")
 
 st.title("SMART PROMPT AI")
 st.write("Write a prompt and get a better version, a quality score and ideas.")
+st.caption(
+    "Bookmark this page to keep your history. "
+    "Anyone with this link can see it, so don't share it."
+)
 
 prompt = st.text_area(
     "Your prompt",
