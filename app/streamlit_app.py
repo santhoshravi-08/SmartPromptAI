@@ -7,6 +7,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 import sqlite3
+import uuid
 
 import streamlit as st
 
@@ -16,10 +17,19 @@ from src.optimization.improver import improve_prompt
 DB_PATH = PROJECT_ROOT / "data" / "processed" / "smart_prompt.db"
 
 
+def get_session_id():
+    # One random id per browser session. It separates visitors; it is
+    # not a login.
+    if "session_id" not in st.session_state:
+        st.session_state["session_id"] = uuid.uuid4().hex
+
+    return st.session_state["session_id"]
+
+
 def open_history():
     try:
         DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-        return PromptHistory(str(DB_PATH))
+        return PromptHistory(str(DB_PATH), session_id=get_session_id())
     except (sqlite3.Error, OSError):
         st.error(
             "The history database could not be opened. "

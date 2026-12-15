@@ -6,15 +6,21 @@ class PromptHistory:
     """Stores prompt improvement results in a SQLite database.
 
     Pass a file path, or ":memory:" for a temporary database.
+    Pass a session_id to keep each visitor's data separate: every
+    query only touches rows that belong to that session.
     All queries use ? placeholders, never string formatting.
     """
 
-    def __init__(self, db_path):
+    def __init__(self, db_path, session_id=""):
 
         if not isinstance(db_path, str) or not db_path.strip():
             raise ValueError("Database path must be a non-empty string.")
 
+        if not isinstance(session_id, str):
+            raise TypeError("Session id must be a string.")
+
         self.db_path = db_path
+        self.session_id = session_id
 
         # ":memory:" is wiped when its connection closes, so keep
         # one connection open for the life of the object.
@@ -39,9 +45,30 @@ class PromptHistory:
                     optimized_prompt TEXT NOT NULL,
                     category TEXT NOT NULL,
                     score_before INTEGER NOT NULL,
-                    score_after INTEGER NOT NULL
+                    score_after INTEGER NOT NULL,
+                    session_id TEXT NOT NULL DEFAULT ''
                 )
                 """
+            )
+
+            # Databases created before sessions existed have no
+            # session_id column. Add it; old rows get ''.
+            columns = [
+                row["name"]
+                for row in self._connection.execute(
+                    "PRAGMA table_info(prompt_history)"
+                )
+            ]
+
+            if "session_id" not in columns:
+                self._connection.execute(
+                    "ALTER TABLE prompt_history "
+                    "ADD COLUMN session_id TEXT NOT NULL DEFAULT ''"
+                )
+
+            self._connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_history_session "
+                "ON prompt_history(session_id)"
             )
 
             self._connection.execute(
@@ -85,6 +112,7 @@ class PromptHistory:
                 result["category"],
                 evaluation["before"]["overall_score"],
                 evaluation["after"]["overall_score"],
+                self.session_id,
             )
         except (KeyError, TypeError) as error:
             raise ValueError("Result is missing required data.") from error
@@ -94,8 +122,8 @@ class PromptHistory:
                 """
                 INSERT INTO prompt_history (
                     created_at, original_prompt, optimized_prompt,
-                    category, score_before, score_after
-                ) VALUES (?, ?, ?, ?, ?, ?)
+                    category, score_before, score_after, session_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 values,
             )
@@ -103,7 +131,7 @@ class PromptHistory:
         return cursor.lastrowid
 
     def get_recent(self, limit=20):
-        """Return the newest entries first, as a list of dictionaries."""
+        """Return this session's newest entries first."""
 
         if not isinstance(limit, int) or isinstance(limit, bool):
             raise TypeError("Limit must be an integer.")
@@ -112,29 +140,35 @@ class PromptHistory:
             raise ValueError("Limit must be at least 1.")
 
         rows = self._connection.execute(
-            "SELECT * FROM prompt_history ORDER BY id DESC LIMIT ?",
-            (limit,),
+            """
+            SELECT * FROM prompt_history
+            WHERE session_id = ?
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (self.session_id, limit),
         ).fetchall()
 
         return [dict(row) for row in rows]
 
     def delete_entry(self, entry_id):
-        """Delete one entry. Returns True if a row was removed."""
+        """Delete one of this session's entries.
+        Returns True if a row was removed."""
 
         if not isinstance(entry_id, int) or isinstance(entry_id, bool):
             raise TypeError("Entry id must be an integer.")
 
         with self._connection:
             cursor = self._connection.execute(
-                "DELETE FROM prompt_history WHERE id = ?",
-                (entry_id,),
+                "DELETE FROM prompt_history WHERE id = ? AND session_id = ?",
+                (entry_id, self.session_id),
             )
 
         return cursor.rowcount > 0
 
     def save_feedback(self, history_id, rating):
-        """Save 1 (helpful) or 0 (not helpful) for one history entry.
-        A new rating replaces the earlier one."""
+        """Save 1 (helpful) or 0 (not helpful) for one of this
+        session's entries. A new rating replaces the earlier one."""
 
         if not isinstance(history_id, int) or isinstance(history_id, bool):
             raise TypeError("History id must be an integer.")
@@ -145,12 +179,7 @@ class PromptHistory:
         if rating not in (0, 1):
             raise ValueError("Rating must be 0 or 1.")
 
-        exists = self._connection.execute(
-            "SELECT 1 FROM prompt_history WHERE id = ?",
-            (history_id,),
-        ).fetchone()
-
-        if exists is None:
+        if not self.entry_exists(history_id):
             raise ValueError("No history entry with that id.")
 
         with self._connection:
@@ -170,33 +199,41 @@ class PromptHistory:
             )
 
     def get_feedback(self, history_id):
-        """Return 1, 0, or None if the entry has no feedback yet."""
+        """Return 1, 0, or None if this session's entry has no
+        feedback yet (or the entry belongs to someone else)."""
 
         if not isinstance(history_id, int) or isinstance(history_id, bool):
             raise TypeError("History id must be an integer.")
 
         row = self._connection.execute(
-            "SELECT rating FROM feedback WHERE history_id = ?",
-            (history_id,),
+            """
+            SELECT f.rating
+            FROM feedback AS f
+            JOIN prompt_history AS h ON h.id = f.history_id
+            WHERE f.history_id = ? AND h.session_id = ?
+            """,
+            (history_id, self.session_id),
         ).fetchone()
 
         return None if row is None else row["rating"]
 
     def entry_exists(self, entry_id):
-        """Return True if a history entry with this id is saved."""
+        """Return True if this session has a history entry with
+        this id."""
 
         if not isinstance(entry_id, int) or isinstance(entry_id, bool):
             raise TypeError("Entry id must be an integer.")
 
         row = self._connection.execute(
-            "SELECT 1 FROM prompt_history WHERE id = ?",
-            (entry_id,),
+            "SELECT 1 FROM prompt_history WHERE id = ? AND session_id = ?",
+            (entry_id, self.session_id),
         ).fetchone()
 
         return row is not None
 
     def save_prompt(self, history_id):
-        """Mark a history entry as saved. Saving twice does nothing."""
+        """Mark one of this session's entries as saved.
+        Saving twice does nothing."""
 
         if not isinstance(history_id, int) or isinstance(history_id, bool):
             raise TypeError("History id must be an integer.")
@@ -215,36 +252,47 @@ class PromptHistory:
             )
 
     def unsave_prompt(self, history_id):
-        """Remove the saved mark. Returns True if a mark was removed.
-        The history entry itself is kept."""
+        """Remove the saved mark from one of this session's entries.
+        Returns True if a mark was removed. The entry is kept."""
 
         if not isinstance(history_id, int) or isinstance(history_id, bool):
             raise TypeError("History id must be an integer.")
 
         with self._connection:
             cursor = self._connection.execute(
-                "DELETE FROM saved_prompts WHERE history_id = ?",
-                (history_id,),
+                """
+                DELETE FROM saved_prompts
+                WHERE history_id = ?
+                AND history_id IN (
+                    SELECT id FROM prompt_history WHERE session_id = ?
+                )
+                """,
+                (history_id, self.session_id),
             )
 
         return cursor.rowcount > 0
 
     def is_saved(self, history_id):
-        """Return True if the entry is marked as saved."""
+        """Return True if this session's entry is marked as saved."""
 
         if not isinstance(history_id, int) or isinstance(history_id, bool):
             raise TypeError("History id must be an integer.")
 
         row = self._connection.execute(
-            "SELECT 1 FROM saved_prompts WHERE history_id = ?",
-            (history_id,),
+            """
+            SELECT 1
+            FROM saved_prompts AS s
+            JOIN prompt_history AS h ON h.id = s.history_id
+            WHERE s.history_id = ? AND h.session_id = ?
+            """,
+            (history_id, self.session_id),
         ).fetchone()
 
         return row is not None
 
     def get_saved(self, limit=20):
-        """Return saved entries, most recently saved first.
-        Each dictionary has the history fields plus saved_at."""
+        """Return this session's saved entries, most recently saved
+        first. Each dictionary has the history fields plus saved_at."""
 
         if not isinstance(limit, int) or isinstance(limit, bool):
             raise TypeError("Limit must be an integer.")
@@ -257,10 +305,11 @@ class PromptHistory:
             SELECT h.*, s.created_at AS saved_at
             FROM saved_prompts AS s
             JOIN prompt_history AS h ON h.id = s.history_id
+            WHERE h.session_id = ?
             ORDER BY s.id DESC
             LIMIT ?
             """,
-            (limit,),
+            (self.session_id, limit),
         ).fetchall()
 
         return [dict(row) for row in rows]
