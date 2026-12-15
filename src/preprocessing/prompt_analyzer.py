@@ -74,7 +74,7 @@ def extract_task(prompt):
     match = re.search(
         task_pattern,
         prompt,
-        re.IGNORECASE
+        re.IGNORECASE | re.MULTILINE
     )
 
     if match:
