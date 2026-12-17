@@ -25,6 +25,12 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
+## Live demo
+
+https://smartpromptai-2yftjdhwapp9bnfybrg5f9.streamlit.app/
+
+History on the demo is temporary and resets when the app restarts.
+
 ## Run the app
 
 ```powershell
